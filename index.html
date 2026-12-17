@@ -328,7 +328,7 @@ function doLogin(){
 
 <div class="header">
   <div class="logo">▲ AP</div>
-  <div style="font-size:10px;color:var(--text-muted);font-family:'DM Mono',monospace;letter-spacing:1px">v2026.06.29-3</div>
+  <div style="font-size:10px;color:var(--text-muted);font-family:'DM Mono',monospace;letter-spacing:1px">v2026.06.29-4</div>
   <div style="display:flex;align-items:center;gap:6px;margin-left:8px">
     <span style="font-size:11px;color:var(--text-muted)">客戶</span>
     <select id="customer-select" onchange="switchCustomer(this.value)"
@@ -411,9 +411,13 @@ function doLogin(){
   <div class="page-title">訂單生產配方表</div>
   <div class="sbox no-print">
     <div class="stitle">訂單資訊</div>
-    <div style="margin-bottom:12px">
-      <div class="flabel" style="margin-bottom:5px">PO 號碼</div>
-      <input id="order-po" class="finp" type="text" placeholder="例如：PO8833123" style="width:220px">
+    <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
+      <div>
+        <div class="flabel" style="margin-bottom:5px">PO 號碼</div>
+        <input id="order-po" class="finp" type="text" placeholder="例如：PO8833123" style="width:220px">
+      </div>
+      <button class="btn sec" onclick="document.getElementById('po-pdf-file').click()">📄 上傳 PO (PDF)</button>
+      <input type="file" id="po-pdf-file" accept=".pdf,application/pdf" style="display:none" onchange="importPOPdf(this)">
     </div>
     <div class="stitle">新增訂單項目</div>
     <div class="orows" id="orows">
@@ -2042,6 +2046,126 @@ async function initProductionLogs() {
   }
 }
 
+
+// ===== 上傳 PO (PDF) 自動辨識 =====
+let poImportRows = [];
+
+function findRecipeKey(v) {
+  if (!v) return null;
+  if (recipes[v]) return v;
+  const low = String(v).trim().toLowerCase();
+  return Object.keys(recipes).find(k => k.toLowerCase() === low) || null;
+}
+
+// RM-GCHF252 → 252 / RM-GCHFJ14 → J14 / RMTGH-DVN → DVN
+function poItemToColor(code) {
+  return code.replace(/^RM[A-Z]*-/i, '').replace(/^GCHF/i, '').trim();
+}
+
+function parsePOText(raw) {
+  const t = raw.replace(/\s+/g, ' ');
+  const pm = t.match(/PO#?\s*[:：]?\s*(PO\d{4,})/i) || t.match(/\b(PO\d{5,})\b/i);
+  const po = pm ? pm[1].toUpperCase() : '';
+  const items = [];
+  const re = /\b(RM[A-Z]*-[A-Z0-9]+)\s+(\d+(?:\.\d+)?)\s*(?:Kg|KG|kg|公斤)/g;
+  let m;
+  while ((m = re.exec(t)) !== null) items.push({ code: m[1], qty: parseFloat(m[2]) });
+  if (!items.length) { // 備援：代碼與數量分開抓，依序配對
+    const codes = [...t.matchAll(/\b(RM[A-Z]*-[A-Z0-9]+)\b/g)].map(x => x[1]);
+    const qtys = [...t.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:Kg|KG|kg)\b/g)].map(x => parseFloat(x[1]));
+    if (codes.length && codes.length === qtys.length) codes.forEach((cd, i) => items.push({ code: cd, qty: qtys[i] }));
+  }
+  return { po, items };
+}
+
+function loadPdfJs() {
+  return new Promise((resolve, reject) => {
+    if (window.pdfjsLib) return resolve(window.pdfjsLib);
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = () => {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      resolve(window.pdfjsLib);
+    };
+    s.onerror = () => reject(new Error('無法載入 PDF 解析套件，請確認網路連線'));
+    document.head.appendChild(s);
+  });
+}
+
+async function importPOPdf(input) {
+  const file = input.files[0];
+  if (!file) return;
+  input.value = '';
+  try {
+    toast('讀取 PDF 中…');
+    const pdfjsLib = await loadPdfJs();
+    const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    let text = '';
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const tc = await (await pdf.getPage(p)).getTextContent();
+      text += ' ' + tc.items.map(i => i.str).join(' ');
+    }
+    const { po, items } = parsePOText(text);
+    if (!items.length) { alert('在這份 PDF 中找不到品項，請確認是否為 PO 格式'); return; }
+    window._poImportNumber = po;
+    poImportRows = items.map(it => {
+      const color = poItemToColor(it.code);
+      return { code: it.code, color, qty: it.qty, include: !!findRecipeKey(color) };
+    });
+    renderPOImport();
+    document.getElementById('po-import-modal').classList.add('open');
+  } catch (e) { alert('PDF 讀取失敗：' + e.message); }
+}
+
+function poStatusHtml(color) {
+  return findRecipeKey(color)
+    ? '<span style="color:var(--success)">✓ 有配方</span>'
+    : '<span style="color:var(--danger)">⚠ 無此配方</span>';
+}
+
+function renderPOImport() {
+  const ok = poImportRows.filter(r => findRecipeKey(r.color)).length;
+  document.getElementById('po-import-summary').innerHTML =
+    `PO 號碼：<b style="color:var(--accent)">${window._poImportNumber || '（未辨識）'}</b>　共辨識 ${poImportRows.length} 項，其中 ${ok} 項有對應配方`;
+  document.getElementById('po-import-body').innerHTML = poImportRows.map((r, i) => `<tr>
+    <td style="text-align:center"><input type="checkbox" id="po-chk-${i}" ${r.include ? 'checked' : ''} onchange="poImportRows[${i}].include=this.checked"></td>
+    <td style="font-family:'DM Mono',monospace;font-size:12px">${r.code}</td>
+    <td><input class="finp" type="text" value="${r.color}" style="width:90px;padding:4px 8px" oninput="onPOColorEdit(${i},this.value)"></td>
+    <td><input class="finp num" type="number" value="${r.qty}" min="0" step="0.001" style="padding:4px 8px" oninput="poImportRows[${i}].qty=parseFloat(this.value)||0"></td>
+    <td id="po-status-${i}">${poStatusHtml(r.color)}</td>
+  </tr>`).join('');
+}
+
+function onPOColorEdit(i, v) {
+  poImportRows[i].color = v.trim();
+  document.getElementById('po-status-' + i).innerHTML = poStatusHtml(poImportRows[i].color);
+  const has = !!findRecipeKey(poImportRows[i].color);
+  poImportRows[i].include = has;
+  document.getElementById('po-chk-' + i).checked = has;
+}
+
+function confirmPOImport() {
+  const valid = [];
+  poImportRows.filter(r => r.include && r.qty > 0).forEach(r => {
+    const k = findRecipeKey(r.color);
+    if (k) valid.push({ cn: k, qty: r.qty });
+  });
+  if (!valid.length) { alert('沒有可帶入的品項（請確認色號有對應配方）'); return; }
+  if (window._poImportNumber) document.getElementById('order-po').value = window._poImportNumber;
+  document.getElementById('orows').innerHTML = '';
+  valid.forEach(v => {
+    addORow();
+    const rows = document.querySelectorAll('#orows .orow');
+    const row = rows[rows.length - 1];
+    row.querySelector('input[type=text]').value = v.cn;
+    row.querySelector('input[type=number]').value = v.qty;
+  });
+  closeM('po-import-modal');
+  const missing = poImportRows.filter(r => !findRecipeKey(r.color)).map(r => r.color);
+  toast('已帶入 ' + valid.length + ' 個品項，請確認後按「生成生產配方表」');
+  if (missing.length) alert('以下色號系統中沒有配方，未帶入訂單：\n' + missing.join('、') + '\n\n可先到「配方管理」新增配方後再手動加入。');
+}
+
 </script>
 
 <!-- IMPORT MODAL -->
@@ -2185,5 +2309,23 @@ async function initProductionLogs() {
   </div>
 </div>
 
+
+<div class="modal-overlay" id="po-import-modal">
+  <div class="modal" style="max-width:640px">
+    <div class="modal-title"><span>📄 PO 辨識結果</span><button class="modal-close" onclick="closeM('po-import-modal')">✕</button></div>
+    <div id="po-import-summary" style="font-size:13px;margin-bottom:12px"></div>
+    <div style="max-height:360px;overflow-y:auto">
+      <table class="ptable">
+        <thead><tr><th>帶入</th><th>PO 品項代碼</th><th>色號</th><th>數量(kg)</th><th>狀態</th></tr></thead>
+        <tbody id="po-import-body"></tbody>
+      </table>
+    </div>
+    <div style="font-size:11px;color:var(--text-muted);margin-top:8px">色號可直接修改；系統中沒有配方的色號不會帶入訂單。</div>
+    <div class="arow">
+      <button class="btn" onclick="confirmPOImport()">✅ 帶入訂單</button>
+      <button class="btn sec" onclick="closeM('po-import-modal')">取消</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
