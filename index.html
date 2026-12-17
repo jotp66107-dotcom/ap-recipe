@@ -328,7 +328,7 @@ function doLogin(){
 
 <div class="header">
   <div class="logo">▲ AP</div>
-  <div style="font-size:10px;color:var(--text-muted);font-family:'DM Mono',monospace;letter-spacing:1px">v2026.06.29-4</div>
+  <div style="font-size:10px;color:var(--text-muted);font-family:'DM Mono',monospace;letter-spacing:1px">v2026.06.29-5</div>
   <div style="display:flex;align-items:center;gap:6px;margin-left:8px">
     <span style="font-size:11px;color:var(--text-muted)">客戶</span>
     <select id="customer-select" onchange="switchCustomer(this.value)"
@@ -1028,14 +1028,13 @@ function closeM(id){document.getElementById(id).classList.remove('open');}
 document.querySelectorAll('.modal-overlay').forEach(el=>el.addEventListener('click',e=>{if(e.target===el)el.classList.remove('open');}));
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2500);}
 
-init();
-document.getElementById('s-results').textContent=Object.keys(recipes).length;
+try { init(); document.getElementById('s-results').textContent=Object.keys(recipes).length; } catch (e) { console.error('init 發生錯誤:', e); }
 initProductionLogs();
 // 確保材料表數字在頁面載入後更新
 setTimeout(updateMatStats, 500);
 
 // ===== EXCEL IMPORT =====
-let pendingImport = [];
+var pendingImport = [];
 
 function importExcel(input) {
   const file = input.files[0];
@@ -1769,9 +1768,9 @@ function buildEmCustomerSelect(selectedId) {
 
 
 // ===== 生產履歷 =====
-const PROD_LS_KEY = 'ap_production_logs_v1';
-let productionLogs = JSON.parse(localStorage.getItem(PROD_LS_KEY) || '{}');
-let traceMode = 'forward';
+var PROD_LS_KEY = 'ap_production_logs_v1';
+var productionLogs = JSON.parse(localStorage.getItem(PROD_LS_KEY) || '{}');
+var traceMode = 'forward';
 
 function saveProdLS() {
   localStorage.setItem(PROD_LS_KEY, JSON.stringify(productionLogs));
@@ -2048,7 +2047,7 @@ async function initProductionLogs() {
 
 
 // ===== 上傳 PO (PDF) 自動辨識 =====
-let poImportRows = [];
+var poImportRows = [];
 
 function findRecipeKey(v) {
   if (!v) return null;
